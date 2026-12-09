@@ -16,7 +16,6 @@
     "drizzle:studio-prod": "cross-env DRIZZLE_STUDIO_MODE=prod drizzle-kit studio"
   },
   "dependencies": {
-    "@nuxt/content": "3.8.0",
     "@nuxt/fonts": "0.11.4",
     "@nuxt/ui": "4.1.0",
     "better-sqlite3": "^12.4.1",
