@@ -2,15 +2,10 @@ import z from 'zod'
 import type { IPEBeaconPayload } from '#shared/types/index.js'
 
 /**
- * Valid version formats:
- * 1.2.3
- * 1.2.3-dev.4
- * 1.2.3-alpha.4
- * 1.2.3-beta.4
- * 1.2.3-rc.4
- * 1.2.3-fix.4
+ * A released version: `x.y.z`, optionally with `-alpha.n`, `-beta.n` or `-rc.n`. Anything else
+ * (dev builds, forks) is recorded without a version.
  */
-const VERSION_REGEXP = /^\d+\.\d+\.\d+(?:-(?:dev|alpha|beta|rc|fix)\.\d+)?$/
+const VERSION_REGEXP = /^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/
 
 export const beaconSchema: z.ZodType<IPEBeaconPayload> = z.object({
   siteApi: z.string(),
