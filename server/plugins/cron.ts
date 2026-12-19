@@ -3,6 +3,7 @@ import { and, count, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { D1Database, KVNamespace } from '@cloudflare/workers-types'
 import { eventLogTable, wikiSiteTable, wikiUserTable } from '~~/db/schema.js'
 import { getAllTimeTotals } from '~~/server/utils/allTimeTotals.js'
+import { ensureMonthlyFeatureUsage } from '~~/server/utils/featureUsage.js'
 import { ensureMonthlyLeaderboards } from '~~/server/utils/monthlyLeaderboard.js'
 import {
   floorToBucket,
@@ -14,7 +15,7 @@ import {
 
 /**
  * Only what pages read is pre-calculated: the all-time totals (home page), the settled monthly
- * boards, this month's boards (leaderboard pages) and the last-30-days user board (the profile's
+ * boards and feature usage, this month's boards (leaderboard pages) and the last-30-days user board (the profile's
  * rank30d, shown in IPE preferences). Windows end on the current bucket so they equal the aligned
  * window a request asks for in the same bucket.
  */
@@ -49,6 +50,9 @@ export default nitroPlugin((app) => {
       await getAllTimeTotals(drizzle_, kv, now, 0)
       const months = await ensureMonthlyLeaderboards(drizzle_, kv, now)
       if (months.length) console.info('[Cron] Monthly leaderboards stored:', months.join(', '))
+      const usageMonths = await ensureMonthlyFeatureUsage(drizzle_, kv, now)
+      if (usageMonths.length)
+        console.info('[Cron] Monthly feature usage stored:', usageMonths.join(', '))
 
       console.info('[Cron] Pre-calculation completed successfully')
     } catch (error) {
