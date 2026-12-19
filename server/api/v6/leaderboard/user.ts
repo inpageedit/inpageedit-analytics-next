@@ -1,15 +1,12 @@
 import { and, desc, gte, lte, sql, count, eq } from 'drizzle-orm'
 import { eventLogTable, wikiSiteTable, wikiUserTable } from '~~/db/schema.js'
 import {
+  alignWindow,
   buildCacheKey,
   getOrSetJson,
-  getWindowType,
   getTTLForWindow,
-  getVersionsForContext,
-  buildVersionString,
+  isPrecalcLeaderboardWindow,
   PRECALC_KEY_PREFIX,
-  getNowSeconds,
-  ONE_DAY,
 } from '~~/server/utils/cache.js'
 
 interface LeaderboardUserResponse {
@@ -28,25 +25,6 @@ interface LeaderboardUserResponse {
   precalc?: boolean
 }
 
-// Check if request matches a pre-calculated window
-function getPrecalcWindow(start?: number, end?: number): string | null {
-  if (!start || !end) return null
-
-  const now = getNowSeconds()
-  const windowDays = Math.round((end - start) / ONE_DAY)
-  const windowEndDiff = now - end
-
-  // Only match if end is close to now (within 5 minutes)
-  if (windowEndDiff > 300) return null
-
-  // Check for exact window matches
-  if (windowDays === 1) return 'last_1d'
-  if (windowDays === 7) return 'last_7d'
-  if (windowDays === 30) return 'last_30d'
-
-  return null
-}
-
 export default eventHandler(async (event) => {
   const query = getQuery(event)
   const siteId = parseInt(String(query.siteId || ''))
@@ -58,16 +36,17 @@ export default eventHandler(async (event) => {
   if (end && end > 1_000_000_000_000) end = Math.floor(end / 1000)
 
   const { limit, offset } = getPagerParams(event)
+  ;({ start, end } = alignWindow(start, end))
 
   // Check for pre-calculated window (only for global stats, first page with standard limit)
-  const precalcWindow = !siteId && offset === 0 && limit <= 50 ? getPrecalcWindow(start, end) : null
-  if (precalcWindow) {
+  const usePrecalc = !(siteId > 0) && offset === 0 && limit <= 50 ? isPrecalcLeaderboardWindow(start, end) : false
+  if (usePrecalc) {
     const kv = useKV(event)
     if (kv) {
-      const precalcKey = `${PRECALC_KEY_PREFIX}:leaderboard:user:${precalcWindow}`
+      const precalcKey = `${PRECALC_KEY_PREFIX}:leaderboard:user:last_30d`
       try {
-        const precalc = await kv.get(precalcKey, 'json') as { data?: any[] } | null
-        if (precalc && precalc.data) {
+        const precalc = await kv.get(precalcKey, 'json') as { data?: any[]; end?: number } | null
+        if (precalc?.data && precalc.end === end) {
           return Response.json({
             data: precalc.data.slice(0, limit),
             pager: {
@@ -89,20 +68,7 @@ export default eventHandler(async (event) => {
     }
   }
 
-  // Determine window type and TTL
-  const windowType = getWindowType(start, end)
-  const ttl = getTTLForWindow(windowType)
-
-  // Get version numbers for cache key (only for non-frozen windows)
-  let versionStr = ''
-  if (windowType !== 'frozen') {
-    const versions = await getVersionsForContext(
-      event,
-      Number.isFinite(siteId) && siteId ? siteId : undefined,
-      undefined
-    )
-    versionStr = buildVersionString(versions)
-  }
+  const ttl = getTTLForWindow(end)
 
   // Build cache key
   const cacheKey = buildCacheKey(
@@ -114,8 +80,7 @@ export default eventHandler(async (event) => {
       end: end ?? 0,
       limit,
       offset,
-    },
-    versionStr || undefined
+    }
   )
 
   // Try to get from cache or execute query

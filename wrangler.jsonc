@@ -22,6 +22,6 @@
     "directory": ".output/public"
   },
   "triggers": {
-    "crons": ["*/30 * * * *"]
+    "crons": ["0 * * * *"]
   }
 }

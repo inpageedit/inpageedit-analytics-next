@@ -1,16 +1,13 @@
 import { and, count, countDistinct, eq, gte, lte } from 'drizzle-orm'
 import { eventLogTable } from '~~/db/schema.js'
+import { getAllTimeTotals } from '~~/server/utils/allTimeTotals.js'
 import {
+  alignWindow,
   buildCacheKey,
-  getOrSetJson,
-  getWindowType,
-  getTTLForWindow,
-  getVersionsForContext,
-  buildVersionString,
-  PRECALC_KEY_PREFIX,
   getNowSeconds,
-  ONE_DAY,
-  type CacheResult,
+  getOrSetJson,
+  getTTLForWindow,
+  TTL_STATS,
 } from '~~/server/utils/cache.js'
 
 interface TotalResponse {
@@ -26,26 +23,6 @@ interface TotalResponse {
     end?: number
   }
   cached?: boolean
-  precalc?: boolean
-}
-
-// Check if request matches a pre-calculated window
-function getPrecalcWindow(start?: number, end?: number): string | null {
-  if (!start || !end) return null
-
-  const now = getNowSeconds()
-  const windowDays = Math.round((end - start) / ONE_DAY)
-  const windowEndDiff = now - end
-
-  // Only match if end is close to now (within 5 minutes)
-  if (windowEndDiff > 300) return null
-
-  // Check for exact window matches
-  if (windowDays === 1) return 'last_1d'
-  if (windowDays === 7) return 'last_7d'
-  if (windowDays === 30) return 'last_30d'
-
-  return null
 }
 
 export default eventHandler(async (event) => {
@@ -62,59 +39,27 @@ export default eventHandler(async (event) => {
     ;[start, end] = [end, start]
   }
 
-  // Check for pre-calculated window (only for global stats without filters)
-  const precalcWindow = !siteId && !userId ? getPrecalcWindow(start, end) : null
-  if (precalcWindow) {
-    const kv = useKV(event)
-    if (kv) {
-      const precalcKey = `${PRECALC_KEY_PREFIX}:usage:total:${precalcWindow}`
-      try {
-        const precalc = await kv.get(precalcKey, 'json') as { data?: { total: number; users: number; sites: number } } | null
-        if (precalc && precalc.data) {
-          return Response.json({
-            data: precalc.data,
-            filters: {
-              siteId: undefined,
-              userId: undefined,
-              start,
-              end,
-            },
-            precalc: true,
-          })
-        }
-      } catch {
-        // Fall through to regular cache
-      }
-    }
-  }
+  const hasSite = Number.isFinite(siteId) && siteId > 0
+  const hasUser = Number.isFinite(userId) && userId > 0
 
-  // Determine window type and TTL
-  const windowType = getWindowType(start, end)
-  const ttl = getTTLForWindow(windowType)
-
-  // Get version numbers for cache key (only for non-frozen windows)
-  let versionStr = ''
-  if (windowType !== 'frozen') {
-    const versions = await getVersionsForContext(
-      event,
-      Number.isFinite(siteId) && siteId ? siteId : undefined,
-      Number.isFinite(userId) && userId ? userId : undefined
+  if (!hasSite && !hasUser && start === undefined && end === undefined) {
+    const totals = await getAllTimeTotals(
+      useDrizzle(event),
+      useKV(event),
+      getNowSeconds(),
+      TTL_STATS
     )
-    versionStr = buildVersionString(versions)
+    return Response.json({ data: totals.data, filters: {}, updatedAt: totals.checkedAt })
   }
 
-  // Build cache key
-  const cacheKey = buildCacheKey(
-    'usage',
-    'total',
-    {
-      site: Number.isFinite(siteId) && siteId ? siteId : 0,
-      user: Number.isFinite(userId) && userId ? userId : 0,
-      start: start ?? 0,
-      end: end ?? 0,
-    },
-    versionStr || undefined
-  )
+  ;({ start, end } = alignWindow(start, end))
+  const ttl = getTTLForWindow(end)
+  const cacheKey = buildCacheKey('usage', 'total', {
+    site: hasSite ? siteId : 0,
+    user: hasUser ? userId : 0,
+    start: start ?? 0,
+    end: end ?? 0,
+  })
 
   // Try to get from cache or execute query
   const result = await getOrSetJson<TotalResponse>(
@@ -125,12 +70,8 @@ export default eventHandler(async (event) => {
       const drizzle = useDrizzle(event)
 
       const whereClause = and(
-        Number.isFinite(siteId) && siteId
-          ? eq(eventLogTable.siteId, siteId)
-          : undefined,
-        Number.isFinite(userId) && userId
-          ? eq(eventLogTable.userId, userId)
-          : undefined,
+        hasSite ? eq(eventLogTable.siteId, siteId) : undefined,
+        hasUser ? eq(eventLogTable.userId, userId) : undefined,
         start ? gte(eventLogTable.createdAt, start) : undefined,
         end ? lte(eventLogTable.createdAt, end) : undefined
       )
@@ -165,8 +106,8 @@ export default eventHandler(async (event) => {
       return {
         data: { total: totalUsage, users: totalUsers, sites: totalSites },
         filters: {
-          siteId: Number.isFinite(siteId) && siteId ? siteId : undefined,
-          userId: Number.isFinite(userId) && userId ? userId : undefined,
+          siteId: hasSite ? siteId : undefined,
+          userId: hasUser ? userId : undefined,
           start,
           end,
         },

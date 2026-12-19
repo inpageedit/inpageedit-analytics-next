@@ -35,6 +35,7 @@
                   class="w-5 h-5"
                 />
               </a>
+              <CacheDelayHint :max-delay-seconds="STATS_CACHE_SECONDS" />
             </div>
             <div
               class="flex items-center gap-2 text-gray-600 dark:text-gray-400"
@@ -168,6 +169,7 @@
 </template>
 
 <script setup lang="ts">
+import { STATS_CACHE_SECONDS } from '#shared/utils/statsCache'
 const route = useRoute()
 const userId = computed(() => parseInt(String(route.params.userId || '0')))
 

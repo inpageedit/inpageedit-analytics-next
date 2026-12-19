@@ -2,14 +2,21 @@ import { drizzle } from 'drizzle-orm/d1'
 import { and, count, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { D1Database, KVNamespace } from '@cloudflare/workers-types'
 import { eventLogTable, wikiSiteTable, wikiUserTable } from '~~/db/schema.js'
-import { PRECALC_KEY_PREFIX, getNowSeconds, ONE_DAY } from '~~/server/utils/cache.js'
+import { getAllTimeTotals } from '~~/server/utils/allTimeTotals.js'
+import {
+  floorToBucket,
+  getNowSeconds,
+  ONE_DAY,
+  PRECALC_KEY_PREFIX,
+  PRECALC_LEADERBOARD_DAYS,
+} from '~~/server/utils/cache.js'
 
-// Pre-calculation windows
-const PRECALC_WINDOWS = [
-  { name: 'last_1d', days: 1 },
-  { name: 'last_7d', days: 7 },
-  { name: 'last_30d', days: 30 },
-]
+/**
+ * Only what pages read is pre-calculated: the last-30-days boards (leaderboard pages, the profile
+ * rank) and the all-time totals (home page). The window ends on the current bucket so it equals
+ * the aligned window a request asks for in the same bucket.
+ */
+const PRECALC_WINDOWS = [{ name: 'last_30d', days: PRECALC_LEADERBOARD_DAYS }]
 
 const TOP_N = 50 // Number of top items to pre-calculate
 
@@ -33,11 +40,8 @@ export default nitroPlugin((app) => {
     const now = getNowSeconds()
 
     try {
-      // Pre-calculate leaderboard data for common windows
-      await preCalculateLeaderboards(drizzle_, kv, now)
-
-      // Pre-calculate total stats for common windows
-      await preCalculateTotals(drizzle_, kv, now)
+      await preCalculateLeaderboards(drizzle_, kv, floorToBucket(now))
+      await getAllTimeTotals(drizzle_, kv, now, 0)
 
       console.info('[Cron] Pre-calculation completed successfully')
     } catch (error) {
@@ -115,79 +119,4 @@ async function preCalculateLeaderboards(drizzle_: any, kv: KVNamespace, now: num
       { expirationTtl: 2 * ONE_DAY }
     )
   }
-}
-
-async function preCalculateTotals(drizzle_: any, kv: KVNamespace, now: number) {
-  for (const window of PRECALC_WINDOWS) {
-    const start = now - window.days * ONE_DAY
-    const end = now
-
-    const whereClause = and(gte(eventLogTable.createdAt, start), lte(eventLogTable.createdAt, end))
-
-    // Total usage
-    const totalUsageRows = await drizzle_
-      .select({ total: count() })
-      .from(eventLogTable)
-      .where(whereClause)
-      .all()
-
-    // Total users
-    const totalUsersRows = await drizzle_
-      .select({ total: sql<number>`count(distinct ${eventLogTable.userId})` })
-      .from(eventLogTable)
-      .where(whereClause)
-      .all()
-
-    // Total sites
-    const totalSitesRows = await drizzle_
-      .select({ total: sql<number>`count(distinct ${eventLogTable.siteId})` })
-      .from(eventLogTable)
-      .where(whereClause)
-      .all()
-
-    const key = `${PRECALC_KEY_PREFIX}:usage:total:${window.name}`
-    await kv.put(
-      key,
-      JSON.stringify({
-        data: {
-          total: totalUsageRows[0]?.total ?? 0,
-          users: totalUsersRows[0]?.total ?? 0,
-          sites: totalSitesRows[0]?.total ?? 0,
-        },
-        window: window.name,
-        start,
-        end,
-        updatedAt: now,
-      }),
-      { expirationTtl: 2 * ONE_DAY }
-    )
-  }
-
-  // All-time totals
-  const allTimeKey = `${PRECALC_KEY_PREFIX}:usage:total:all_time`
-  const totalUsageRows = await drizzle_.select({ total: count() }).from(eventLogTable).all()
-
-  const totalUsersRows = await drizzle_
-    .select({ total: sql<number>`count(distinct ${eventLogTable.userId})` })
-    .from(eventLogTable)
-    .all()
-
-  const totalSitesRows = await drizzle_
-    .select({ total: sql<number>`count(distinct ${eventLogTable.siteId})` })
-    .from(eventLogTable)
-    .all()
-
-  await kv.put(
-    allTimeKey,
-    JSON.stringify({
-      data: {
-        total: totalUsageRows[0]?.total ?? 0,
-        users: totalUsersRows[0]?.total ?? 0,
-        sites: totalSitesRows[0]?.total ?? 0,
-      },
-      window: 'all_time',
-      updatedAt: now,
-    }),
-    { expirationTtl: 2 * ONE_DAY }
-  )
 }

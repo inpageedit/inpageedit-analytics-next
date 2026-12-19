@@ -3,8 +3,7 @@ import { eventLogTable, wikiSiteTable } from '~~/db/schema.js'
 import {
   buildCacheKey,
   getOrSetJson,
-  getVersion,
-  TTL_MEDIUM,
+  TTL_STATS,
 } from '~~/server/utils/cache.js'
 
 interface SiteUsageResponse {
@@ -31,20 +30,17 @@ export default defineEventHandler(async (event) => {
     )
   }
 
-  // Get site version for cache key
-  const siteVersion = await getVersion(event, 'site', siteId)
   const cacheKey = buildCacheKey(
     'usage',
     'site',
-    { site: siteId },
-    siteVersion || undefined
+    { site: siteId }
   )
 
   // Try to get from cache or execute query
   const result = await getOrSetJson<SiteUsageResponse>(
     event,
     cacheKey,
-    TTL_MEDIUM,
+    TTL_STATS,
     async () => {
       const drizzle = useDrizzle(event)
 

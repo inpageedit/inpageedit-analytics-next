@@ -20,9 +20,12 @@
             <USkeleton class="h-5 w-96" />
           </div>
           <div v-else class="space-y-2">
-            <h1 class="text-3xl font-bold text-gray-900 dark:text-white">
-              {{ siteInfo?.data?.site.name }}
-            </h1>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-3xl font-bold text-gray-900 dark:text-white">
+                {{ siteInfo?.data?.site.name }}
+              </h1>
+              <CacheDelayHint :max-delay-seconds="STATS_CACHE_SECONDS" />
+            </div>
             <a
               :href="siteMainpageUrl"
               target="_blank"
@@ -132,6 +135,7 @@
 </template>
 
 <script setup lang="ts">
+import { STATS_CACHE_SECONDS } from '#shared/utils/statsCache'
 const route = useRoute()
 const siteId = computed(() => parseInt(String(route.params.siteId || '0')))
 
