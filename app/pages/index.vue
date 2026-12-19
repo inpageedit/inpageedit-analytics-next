@@ -8,7 +8,7 @@
       </div>
       <div class="flex items-center gap-2 text-gray-600 dark:text-gray-400">
         <p>InPageEdit NEXT 全球使用统计数据</p>
-        <CacheDelayHint :max-delay-seconds="5 * 60" />
+        <CacheDelayHint :max-delay-seconds="STATS_CACHE_SECONDS" />
       </div>
     </div>
 
@@ -90,9 +90,21 @@
     <!-- 使用量趋势图 -->
     <UCard>
       <template #header>
-        <div class="flex items-center gap-2">
-          <UIcon name="i-heroicons-presentation-chart-line" class="w-5 h-5 text-gray-500" />
-          <span class="font-semibold text-gray-900 dark:text-white">使用量趋势</span>
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <UIcon name="i-heroicons-presentation-chart-line" class="w-5 h-5 text-gray-500" />
+            <span class="font-semibold text-gray-900 dark:text-white">使用量趋势</span>
+            <span v-if="dailyUsage" class="text-sm text-gray-500 dark:text-gray-400">
+              （最近 30 天，按{{ dailyUsage.filters.tz === 8 ? '北京时间' : ' UTC ' }}分日）
+            </span>
+          </div>
+          <div v-if="dailyUsage?.today" class="text-sm text-gray-600 dark:text-gray-400">
+            今天截至目前
+            <span class="font-semibold text-gray-900 dark:text-white">
+              {{ formatNumber(dailyUsage.today.count) }}
+            </span>
+            次
+          </div>
         </div>
       </template>
 
@@ -115,6 +127,7 @@ import type {
   AnalyticsDailyUsageResponse,
 } from '#shared/types/AnalyticsResponse'
 import * as echarts from 'echarts'
+import { getBrowserDayOffset, STATS_CACHE_SECONDS } from '#shared/utils/statsCache'
 
 useHead({
   title: '',
@@ -122,8 +135,12 @@ useHead({
 
 const { data: totalUsage, pending: loadingUsage } =
   useFetch<AnalyticsTotalUsageResponse>('/api/v6/usage/total')
-const { data: dailyUsage, pending: loadingDaily } =
-  useFetch<AnalyticsDailyUsageResponse>('/api/v6/usage/daily')
+// Day boundaries follow the browser's zone, which the server cannot see: fetch on the client
+const dayOffset = import.meta.client ? getBrowserDayOffset() : 0
+const { data: dailyUsage, pending: loadingDaily } = useFetch<AnalyticsDailyUsageResponse>(
+  '/api/v6/usage/daily',
+  { server: false, query: { tz: dayOffset } }
+)
 
 const chartContainer = ref<HTMLDivElement | null>(null)
 let chartInstance: echarts.ECharts | null = null

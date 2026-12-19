@@ -66,7 +66,10 @@ export interface AnalyticsDailyUsageItem {
   count: number
 }
 
-export type AnalyticsDailyUsageResponse = AnalyticsResponse<AnalyticsDailyUsageItem[]>
+export interface AnalyticsDailyUsageResponse extends AnalyticsResponse<AnalyticsDailyUsageItem[]> {
+  /** The current day so far; data holds complete days only */
+  today: AnalyticsDailyUsageItem
+}
 
 export interface AnalyticsLeaderboardSiteItem {
   siteId: number

@@ -1,15 +1,15 @@
-import { and, count, eq, gte, lte, sql } from 'drizzle-orm'
+import { and, count, eq, gte, lt, sql } from 'drizzle-orm'
 import { eventLogTable } from '~~/db/schema.js'
 import {
   buildCacheKey,
+  floorToBucket,
+  getNowSeconds,
   getOrSetJson,
-  getWindowType,
   getTTLForWindow,
-  getVersionsForContext,
-  buildVersionString,
   normalizeToDayStart,
-  normalizeToDayEnd,
+  TTL_STATS,
 } from '~~/server/utils/cache.js'
+import { STATS_DAY_OFFSETS, type StatsDayOffset } from '~~/shared/utils/statsCache.js'
 
 const MAX_DAYS = 180
 const DEFAULT_DAYS = 30
@@ -18,17 +18,6 @@ const SECONDS_PER_DAY = 86400
 interface DailyStat {
   date: string
   count: number
-}
-
-interface DailyResponse {
-  data: DailyStat[]
-  filters: {
-    siteId?: number
-    userId?: number
-    start: number
-    end: number
-  }
-  cached?: boolean
 }
 
 export default eventHandler(async (event) => {
@@ -42,24 +31,31 @@ export default eventHandler(async (event) => {
   if (start && start > 1_000_000_000_000) start = Math.floor(start / 1000)
   if (end && end > 1_000_000_000_000) end = Math.floor(end / 1000)
 
-  const now = Math.floor(Date.now() / 1000)
-
-  // 如果 start 和 end 都没有提供，默认查询最近 30 天
-  if (!start && !end) {
-    end = now
-    start = now - DEFAULT_DAYS * SECONDS_PER_DAY
-  } else {
-    // 如果只提供了其中一个，补全另一个
-    if (!end) {
-      end = now
-    }
-    if (!start) {
-      start = end - DEFAULT_DAYS * SECONDS_PER_DAY
-    }
+  // Day boundaries: UTC, or UTC+8 when asked with tz=8
+  const tz = parseInt(String(query.tz || '0')) as StatsDayOffset
+  if (!STATS_DAY_OFFSETS.includes(tz)) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      message: `tz 只支持 ${STATS_DAY_OFFSETS.join('、')}。`,
+    })
   }
+  const offset = tz * 3600
 
-  // 检查时间范围是否超过180天
-  const timeRangeInDays = (end - start) / SECONDS_PER_DAY
+  const hasSite = Number.isFinite(siteId) && siteId > 0
+  const hasUser = Number.isFinite(userId) && userId > 0
+  const now = getNowSeconds()
+  const todayStart = normalizeToDayStart(now, tz)
+
+  // [rangeStart, rangeEnd) covers whole days and ends before today
+  let rangeEnd = todayStart
+  if (end !== undefined) {
+    rangeEnd = Math.min(normalizeToDayStart(end, tz) + SECONDS_PER_DAY, todayStart)
+  }
+  const rangeStart =
+    start !== undefined ? normalizeToDayStart(start, tz) : rangeEnd - DEFAULT_DAYS * SECONDS_PER_DAY
+
+  const timeRangeInDays = (rangeEnd - rangeStart) / SECONDS_PER_DAY
   if (timeRangeInDays > MAX_DAYS) {
     throw createError({
       statusCode: 400,
@@ -70,83 +66,69 @@ export default eventHandler(async (event) => {
     })
   }
 
-  // Normalize to day boundaries for cache key
-  const normalizedStart = normalizeToDayStart(start)
-  const normalizedEnd = normalizeToDayEnd(end)
+  const filterClause = and(
+    hasSite ? eq(eventLogTable.siteId, siteId) : undefined,
+    hasUser ? eq(eventLogTable.userId, userId) : undefined
+  )
+  const site = hasSite ? siteId : 0
+  const user = hasUser ? userId : 0
+  const day = sql<string>`strftime('%Y-%m-%d', ${eventLogTable.createdAt} + ${sql.raw(String(offset))}, 'unixepoch')`
 
-  // Determine window type and TTL
-  const windowType = getWindowType(start, end)
-  const ttl = getTTLForWindow(windowType)
-
-  // Get version numbers for cache key (only for non-frozen windows)
-  let versionStr = ''
-  if (windowType !== 'frozen') {
-    const versions = await getVersionsForContext(
-      event,
-      Number.isFinite(siteId) && siteId ? siteId : undefined,
-      Number.isFinite(userId) && userId ? userId : undefined
-    )
-    versionStr = buildVersionString(versions)
-  }
-
-  // Build cache key
-  const cacheKey = buildCacheKey(
-    'usage',
-    'daily',
-    {
-      site: Number.isFinite(siteId) && siteId ? siteId : 0,
-      user: Number.isFinite(userId) && userId ? userId : 0,
-      start: normalizedStart,
-      end: normalizedEnd,
-    },
-    versionStr || undefined
+  const days = await getOrSetJson<DailyStat[]>(
+    event,
+    buildCacheKey('usage', 'daily', { site, user, tz, start: rangeStart, end: rangeEnd }),
+    getTTLForWindow(rangeEnd),
+    () =>
+      useDrizzle(event)
+        .select({ date: day, count: count() })
+        .from(eventLogTable)
+        .where(
+          and(
+            filterClause,
+            gte(eventLogTable.createdAt, rangeStart),
+            lt(eventLogTable.createdAt, rangeEnd)
+          )
+        )
+        .groupBy(day)
+        .orderBy(day)
+        .all()
   )
 
-  // Try to get from cache or execute query
-  const result = await getOrSetJson<DailyResponse>(
+  const today = await getOrSetJson<number>(
     event,
-    cacheKey,
-    ttl,
+    buildCacheKey('usage', 'today', { site, user, tz, bucket: floorToBucket(now) }),
+    TTL_STATS,
     async () => {
-      const drizzle = useDrizzle(event)
-
-      const whereClause = and(
-        Number.isFinite(siteId) && siteId
-          ? eq(eventLogTable.siteId, siteId)
-          : undefined,
-        Number.isFinite(userId) && userId
-          ? eq(eventLogTable.userId, userId)
-          : undefined,
-        gte(eventLogTable.createdAt, start!),
-        lte(eventLogTable.createdAt, end!)
-      )
-
-      // 按天分组统计
-      const dailyStats = await drizzle
-        .select({
-          date: sql<string>`strftime('%Y-%m-%d', ${eventLogTable.createdAt}, 'unixepoch')`,
-          count: count(),
-        })
+      const [row] = await useDrizzle(event)
+        .select({ count: count() })
         .from(eventLogTable)
-        .where(whereClause)
-        .groupBy(sql`strftime('%Y-%m-%d', ${eventLogTable.createdAt}, 'unixepoch')`)
-        .orderBy(sql`strftime('%Y-%m-%d', ${eventLogTable.createdAt}, 'unixepoch')`)
+        .where(and(filterClause, gte(eventLogTable.createdAt, todayStart)))
         .all()
-
-      return {
-        data: dailyStats,
-        filters: {
-          siteId: Number.isFinite(siteId) && siteId ? siteId : undefined,
-          userId: Number.isFinite(userId) && userId ? userId : undefined,
-          start,
-          end,
-        },
-      }
+      return row?.count ?? 0
     }
   )
 
+  // Days without events are absent from the aggregate; list them as zero so the axis stays even
+  const counts = new Map(days.data.map((row) => [row.date, row.count]))
+  const series: DailyStat[] = []
+  for (let t = rangeStart; t < rangeEnd; t += SECONDS_PER_DAY) {
+    const date = new Date((t + offset) * 1000).toISOString().slice(0, 10)
+    series.push({ date, count: counts.get(date) ?? 0 })
+  }
+
   return Response.json({
-    ...result.data,
-    cached: result.cached,
+    data: series,
+    today: {
+      date: new Date((todayStart + offset) * 1000).toISOString().slice(0, 10),
+      count: today.data,
+    },
+    filters: {
+      siteId: hasSite ? siteId : undefined,
+      userId: hasUser ? userId : undefined,
+      tz,
+      start: rangeStart,
+      end: rangeEnd,
+    },
+    cached: days.cached && today.cached,
   })
 })
