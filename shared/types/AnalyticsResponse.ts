@@ -102,3 +102,20 @@ export interface AnalyticsMonthlyLeaderboardResponse {
   /** Months with a leaderboard, oldest first */
   months: string[]
 }
+
+export interface AnalyticsFeatureUsageResponse {
+  data: {
+    /** UTC month, YYYY-MM */
+    month: string
+    /** Raw event key → counts by UTC hour of day */
+    hours: Record<string, number[]>
+    /** This month so far */
+    partial: boolean
+  }
+  /** Settled months, oldest first */
+  months: string[]
+}
+
+export interface AnalyticsFeatureTrendResponse {
+  data: { month: string; counts: Record<string, number>; partial: boolean }[]
+}

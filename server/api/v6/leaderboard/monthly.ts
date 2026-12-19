@@ -1,9 +1,5 @@
-import {
-  getMonthlyIndex,
-  monthlyKey,
-  MONTH_PATTERN,
-  type MonthlyLeaderboard,
-} from '~~/server/utils/monthlyLeaderboard.js'
+import { monthlyLeaderboards, type MonthlyLeaderboard } from '~~/server/utils/monthlyLeaderboard.js'
+import { MONTH_PATTERN } from '~~/server/utils/settledMonths.js'
 
 /**
  * Settled monthly leaderboards. Reads KV only: the cron job ranks each month once. Without
@@ -12,9 +8,8 @@ import {
 export default eventHandler(async (event) => {
   const query = getQuery(event)
   const kv = useKV(event)
-  const months = await getMonthlyIndex(kv)
-  const read = async (month: string) =>
-    (await kv?.get(monthlyKey(month), 'json')) as MonthlyLeaderboard | null
+  const months = await monthlyLeaderboards.months(kv)
+  const read = (month: string) => monthlyLeaderboards.read(kv, month)
 
   let board: MonthlyLeaderboard | null = null
   if (query.month) {
@@ -31,10 +26,7 @@ export default eventHandler(async (event) => {
   }
 
   if (!board) {
-    return Response.json(
-      { error: true, message: '没有这个月的排行榜', months },
-      { status: 404 }
-    )
+    return Response.json({ error: true, message: '没有这个月的排行榜', months }, { status: 404 })
   }
   return Response.json({ data: board, months })
 })
