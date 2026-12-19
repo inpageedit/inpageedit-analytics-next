@@ -18,8 +18,8 @@
             >（最近 30 天）</span
           >
           <CacheDelayHint
-            :max-delay-seconds="30 * 60"
-            reason="榜单数据使用缓存与定时预计算（每 30 分钟更新）"
+            :max-delay-seconds="STATS_CACHE_SECONDS"
+            reason="榜单数据使用缓存与定时预计算（每小时更新）"
           />
         </p>
       </div>
@@ -101,6 +101,7 @@
 </template>
 
 <script setup lang="ts">
+import { STATS_CACHE_SECONDS } from '#shared/utils/statsCache'
 import type {
   AnalyticsLeaderboardSiteResponse,
   AnalyticsLeaderboardSiteItem,

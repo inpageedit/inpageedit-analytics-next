@@ -3,8 +3,6 @@ import { eventLogTable, wikiSiteTable, wikiUserTable } from '~~/db/schema.js'
 import {
   buildCacheKey,
   getOrSetJson,
-  getVersionsForContext,
-  buildVersionString,
   TTL_SHORT,
 } from '~~/server/utils/cache.js'
 
@@ -37,10 +35,6 @@ export default eventHandler(async (event) => {
   const shouldCache = offset <= MAX_CACHED_OFFSET
 
   if (shouldCache) {
-    // Get version numbers for cache key
-    const versions = await getVersionsForContext(event, siteId, userId)
-    const versionStr = buildVersionString(versions)
-
     // Build cache key
     const cacheKey = buildCacheKey(
       'usage',
@@ -50,8 +44,7 @@ export default eventHandler(async (event) => {
         user: userId ?? 0,
         limit,
         offset,
-      },
-      versionStr
+      }
     )
 
     // Try to get from cache or execute query
