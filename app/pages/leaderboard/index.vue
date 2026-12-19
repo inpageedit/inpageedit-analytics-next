@@ -13,7 +13,7 @@
           </h1>
         </div>
         <p class="text-gray-600 dark:text-gray-400">
-          查看最近 30 天内的站点和用户使用排行
+          按自然月查看站点和用户的使用排行
         </p>
       </div>
     </div>
@@ -36,14 +36,14 @@
                   站点排行榜
                 </h2>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  最近 30 天使用量最高的站点
+                  本月使用量最高的站点
                 </p>
               </div>
             </div>
           </template>
           <div class="space-y-4">
             <p class="text-gray-600 dark:text-gray-400">
-              查看哪些 Wiki 站点在最近一个月内使用 InPageEdit 最频繁
+              查看哪些 Wiki 站点本月使用 InPageEdit 最频繁，也可以翻看往月
             </p>
             <div class="flex items-center gap-2 text-primary">
               <span class="font-medium">查看排行</span>
@@ -69,14 +69,14 @@
                   用户排行榜
                 </h2>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  最近 30 天最活跃的编辑者
+                  本月最活跃的编辑者
                 </p>
               </div>
             </div>
           </template>
           <div class="space-y-4">
             <p class="text-gray-600 dark:text-gray-400">
-              查看哪些用户在最近一个月内使用 InPageEdit 编辑最频繁
+              查看哪些用户本月使用 InPageEdit 编辑最频繁，也可以翻看往月
             </p>
             <div class="flex items-center gap-2 text-primary">
               <span class="font-medium">查看排行</span>
@@ -102,7 +102,7 @@
       </template>
       <div class="space-y-3 text-gray-600 dark:text-gray-400">
         <p>
-          排行榜统计最近 30 天内的使用数据，包括站点和用户的 InPageEdit
+          排行榜按自然月（UTC）统计使用数据，包括站点和用户的 InPageEdit
           使用次数。
         </p>
         <ul class="list-disc list-inside space-y-2 ml-2">
@@ -114,7 +114,7 @@
             <strong class="text-gray-700 dark:text-gray-300">用户排行榜</strong
             >：展示使用 InPageEdit 次数最多的编辑者
           </li>
-          <li>排行榜数据每小时更新一次</li>
+          <li>本月榜每小时更新一次，往月榜在月末定版</li>
           <li>前三名将获得金、银、铜牌标识</li>
         </ul>
       </div>

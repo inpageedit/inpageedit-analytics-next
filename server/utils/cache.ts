@@ -26,9 +26,6 @@ export const TTL_STATS = STATS_BUCKET // everything else that aggregates events
 export const TTL_SHORT = 30 // recent activity
 export const TTL_SEARCH = 30 * 60 // search results
 
-/** Days covered by the leaderboards the cron job pre-calculates */
-export const PRECALC_LEADERBOARD_DAYS = 30
-
 export interface CacheResult<T> {
   data: T
   cached: boolean
@@ -69,17 +66,22 @@ export const getTTLForWindow = (end: number | undefined): number => {
 }
 
 /**
- * Whether an aligned window is the one the cron job pre-calculated for the current bucket
+ * Start of the UTC month holding a timestamp (seconds)
+ */
+export const monthStartOf = (timestamp: number): number => {
+  const date = new Date(timestamp * 1000)
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000
+}
+
+/**
+ * Whether an aligned window is this month so far, the one the cron job pre-calculates
  */
 export const isPrecalcLeaderboardWindow = (
   start: number | undefined,
   end: number | undefined
 ): boolean => {
-  return (
-    start !== undefined &&
-    end === floorToBucket(getNowSeconds()) &&
-    end - start === PRECALC_LEADERBOARD_DAYS * ONE_DAY
-  )
+  const bucket = floorToBucket(getNowSeconds())
+  return end === bucket && start === monthStartOf(bucket)
 }
 
 /**
