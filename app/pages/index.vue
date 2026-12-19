@@ -116,6 +116,10 @@
       </div>
     </UCard>
 
+    <!-- 功能用量 -->
+    <FeatureTrendChart />
+    <FeatureMonthPanel />
+
     <!-- 最近活动 -->
     <RecentActivity :limit="20" />
   </div>
