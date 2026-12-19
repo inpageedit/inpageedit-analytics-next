@@ -43,7 +43,7 @@ export default eventHandler(async (event) => {
   if (usePrecalc) {
     const kv = useKV(event)
     if (kv) {
-      const precalcKey = `${PRECALC_KEY_PREFIX}:leaderboard:user:last_30d`
+      const precalcKey = `${PRECALC_KEY_PREFIX}:leaderboard:user:this_month`
       try {
         const precalc = await kv.get(precalcKey, 'json') as { data?: any[]; end?: number } | null
         if (precalc?.data && precalc.end === end) {

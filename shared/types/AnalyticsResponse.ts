@@ -87,3 +87,18 @@ export interface AnalyticsLeaderboardUserItem {
 }
 
 export type AnalyticsLeaderboardUserResponse = AnalyticsResponse<AnalyticsLeaderboardUserItem[]>
+
+export interface AnalyticsMonthlyLeaderboard {
+  /** UTC month, YYYY-MM */
+  month: string
+  total: number
+  sites: AnalyticsLeaderboardSiteItem[]
+  users: AnalyticsLeaderboardUserItem[]
+  generatedAt: number
+}
+
+export interface AnalyticsMonthlyLeaderboardResponse {
+  data: AnalyticsMonthlyLeaderboard
+  /** Months with a leaderboard, oldest first */
+  months: string[]
+}

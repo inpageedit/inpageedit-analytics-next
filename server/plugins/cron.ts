@@ -3,20 +3,25 @@ import { and, count, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { D1Database, KVNamespace } from '@cloudflare/workers-types'
 import { eventLogTable, wikiSiteTable, wikiUserTable } from '~~/db/schema.js'
 import { getAllTimeTotals } from '~~/server/utils/allTimeTotals.js'
+import { ensureMonthlyLeaderboards } from '~~/server/utils/monthlyLeaderboard.js'
 import {
   floorToBucket,
   getNowSeconds,
+  monthStartOf,
   ONE_DAY,
   PRECALC_KEY_PREFIX,
-  PRECALC_LEADERBOARD_DAYS,
 } from '~~/server/utils/cache.js'
 
 /**
- * Only what pages read is pre-calculated: the last-30-days boards (leaderboard pages, the profile
- * rank) and the all-time totals (home page). The window ends on the current bucket so it equals
- * the aligned window a request asks for in the same bucket.
+ * Only what pages read is pre-calculated: the all-time totals (home page), the settled monthly
+ * boards, this month's boards (leaderboard pages) and the last-30-days user board (the profile's
+ * rank30d, shown in IPE preferences). Windows end on the current bucket so they equal the aligned
+ * window a request asks for in the same bucket.
  */
-const PRECALC_WINDOWS = [{ name: 'last_30d', days: PRECALC_LEADERBOARD_DAYS }]
+const PRECALC_WINDOWS = [
+  { name: 'this_month', start: monthStartOf, site: true },
+  { name: 'last_30d', start: (end: number) => end - 30 * ONE_DAY, site: false },
+]
 
 const TOP_N = 50 // Number of top items to pre-calculate
 
@@ -42,6 +47,8 @@ export default nitroPlugin((app) => {
     try {
       await preCalculateLeaderboards(drizzle_, kv, floorToBucket(now))
       await getAllTimeTotals(drizzle_, kv, now, 0)
+      const months = await ensureMonthlyLeaderboards(drizzle_, kv, now)
+      if (months.length) console.info('[Cron] Monthly leaderboards stored:', months.join(', '))
 
       console.info('[Cron] Pre-calculation completed successfully')
     } catch (error) {
@@ -52,36 +59,37 @@ export default nitroPlugin((app) => {
 
 async function preCalculateLeaderboards(drizzle_: any, kv: KVNamespace, now: number) {
   for (const window of PRECALC_WINDOWS) {
-    const start = now - window.days * ONE_DAY
+    const start = window.start(now)
     const end = now
 
-    // Site leaderboard
-    const siteKey = `${PRECALC_KEY_PREFIX}:leaderboard:site:${window.name}`
-    const siteRows = await drizzle_
-      .select({
-        siteId: eventLogTable.siteId,
-        count: count(),
-        site: wikiSiteTable,
-      })
-      .from(eventLogTable)
-      .leftJoin(wikiSiteTable, eq(eventLogTable.siteId, wikiSiteTable.id))
-      .where(and(gte(eventLogTable.createdAt, start), lte(eventLogTable.createdAt, end)))
-      .groupBy(eventLogTable.siteId, wikiSiteTable.id, wikiSiteTable.name, wikiSiteTable.apiUrl)
-      .orderBy(desc(sql`count(*)`))
-      .limit(TOP_N)
-      .all()
+    if (window.site) {
+      const siteKey = `${PRECALC_KEY_PREFIX}:leaderboard:site:${window.name}`
+      const siteRows = await drizzle_
+        .select({
+          siteId: eventLogTable.siteId,
+          count: count(),
+          site: wikiSiteTable,
+        })
+        .from(eventLogTable)
+        .leftJoin(wikiSiteTable, eq(eventLogTable.siteId, wikiSiteTable.id))
+        .where(and(gte(eventLogTable.createdAt, start), lte(eventLogTable.createdAt, end)))
+        .groupBy(eventLogTable.siteId, wikiSiteTable.id, wikiSiteTable.name, wikiSiteTable.apiUrl)
+        .orderBy(desc(sql`count(*)`))
+        .limit(TOP_N)
+        .all()
 
-    await kv.put(
-      siteKey,
-      JSON.stringify({
-        data: siteRows,
-        window: window.name,
-        start,
-        end,
-        updatedAt: now,
-      }),
-      { expirationTtl: 2 * ONE_DAY }
-    )
+      await kv.put(
+        siteKey,
+        JSON.stringify({
+          data: siteRows,
+          window: window.name,
+          start,
+          end,
+          updatedAt: now,
+        }),
+        { expirationTtl: 2 * ONE_DAY }
+      )
+    }
 
     // User leaderboard (global)
     const userKey = `${PRECALC_KEY_PREFIX}:leaderboard:user:${window.name}`
